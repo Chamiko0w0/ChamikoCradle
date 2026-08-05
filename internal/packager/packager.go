@@ -5,6 +5,7 @@
 package packager
 
 import (
+	"archive/zip"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,7 +23,7 @@ type WebConfig struct {
 	ServiceName       string `json:"serviceName"`
 	ServiceDesc       string `json:"serviceDescription"`
 	Port              int    `json:"port"`
-	LogPath           string `json:"logPath"`
+	LogPath           string `json:"logPath,omitempty"` // 已废弃：运行时固定走 ProgramData 默认日志目录，仅保留字段
 	Log               *LogCfg `json:"log,omitempty"`
 	ServiceExeName    string `json:"serviceExeName"`
 	TrayTitle         string `json:"trayTitle"`
@@ -30,7 +31,8 @@ type WebConfig struct {
 	IconFile          string `json:"iconFile"`
 	ProjectPath       string `json:"projectPath"`
 	NodePath          string `json:"nodePath"`
-	GoPath            string `json:"goPath"`
+	GoPath            string `json:"goPath,omitempty"` // 仅 CLI manager（作者侧编译托盘 exe）用，dist 主流程免 Go 已不再需要
+	TrayZip           string `json:"trayZip,omitempty"` // 免 Go 复用的托盘 zip 路径（不写入 app.dat）
 
 	// 打包期兜底后的日志字段（不写入 JSON）。
 	LogMode       string `json:"-"`
@@ -270,6 +272,7 @@ func BuildManager(cfg *WebConfig, opts PackageOptions, embed bool, logf Progress
 		return err
 	}
 	srcDir := filepath.Join(root, "src", "core")
+	assetDir := filepath.Join(root, assetDirName)
 
 	// 解析 go 工具链。
 	goBin, err := resolveGo(cfg)
@@ -277,7 +280,7 @@ func BuildManager(cfg *WebConfig, opts PackageOptions, embed bool, logf Progress
 		return err
 	}
 
-	if err := buildManagerExe(goBin, srcDir, dist, outExe, embed, logf); err != nil {
+	if err := buildManagerExe(goBin, srcDir, assetDir, dist, outExe, "", "", embed, logf); err != nil {
 		return err
 	}
 	logf("\n[OK] Build successful!")
@@ -286,7 +289,9 @@ func BuildManager(cfg *WebConfig, opts PackageOptions, embed bool, logf Progress
 }
 
 // buildManagerExe 编译托盘 exe 到 distDir。若 embed==false 则跳过 rsrc 嵌入。
-func buildManagerExe(goBin, srcDir, distDir, outExe string, embed bool, logf ProgressFunc) error {
+// iconOverride / manifestOverride 非空时覆盖默认的 assetDir 资源（用于从资源目录编译纯净模板）。
+// assetDir 为编译期资源目录（assets/），存放默认 icon.ico / app.manifest。
+func buildManagerExe(goBin, srcDir, assetDir, distDir, outExe, iconOverride, manifestOverride string, embed bool, logf ProgressFunc) error {
 	if !DirExists(srcDir) {
 		return fmt.Errorf("源码目录不存在: %s", srcDir)
 	}
@@ -308,8 +313,14 @@ func buildManagerExe(goBin, srcDir, distDir, outExe string, embed bool, logf Pro
 	_ = os.Remove(filepath.Join(srcDir, "rsrc.syso"))
 
 	if embed {
-		icon := filepath.Join(srcDir, "icon.ico")
-		manifest := filepath.Join(srcDir, "app.manifest")
+		icon := filepath.Join(assetDir, "icon.ico")
+		manifest := filepath.Join(assetDir, "app.manifest")
+		if iconOverride != "" {
+			icon = iconOverride
+		}
+		if manifestOverride != "" {
+			manifest = manifestOverride
+		}
 		switch {
 		case FileExists(icon) && FileExists(manifest):
 			logf("  [INFO] Embedding icon and manifest...")
@@ -416,7 +427,6 @@ func Package(cfg *WebConfig, opts PackageOptions, logf ProgressFunc) (*Result, e
 	if err != nil {
 		return nil, err
 	}
-	srcDir := filepath.Join(root, "src", "core")
 	runtimeDir := filepath.Join(root, "runtime")
 
 	logf("[0/8] Reading webapp.json...")
@@ -443,19 +453,22 @@ func Package(cfg *WebConfig, opts PackageOptions, logf ProgressFunc) (*Result, e
 	}
 	logf("  [OK] dist/ directory created.")
 
-	// ---- Step 2: 构建 Go 托盘程序 ----
-	step(logf, 2, 8, "Building Go manager program...")
-	if DirExists(srcDir) {
-		goBin, err := resolveGo(cfg)
-		if err != nil {
-			return nil, err
-		}
-		if err := buildManagerExe(goBin, srcDir, dist, TrayExeName(cfg), true, logf); err != nil {
-			return nil, err
-		}
-	} else {
-		logf("  [WARNING] src/core/ directory not found.")
+	// ---- Step 2: 从托盘 zip 解压干净托盘 exe（免 Go 编译）----
+	step(logf, 2, 8, "Extracting tray exe from tray zip...")
+	trayZip, err := resolveTrayZip(cfg, root)
+	if err != nil {
+		return nil, err
 	}
+	logf("  [OK] Tray zip: %s", trayZip)
+	trayExeOut := filepath.Join(dist, TrayExeName(cfg))
+	if err := extractTrayExe(trayZip, trayExeOut); err != nil {
+		return nil, failErr("从托盘 zip 解压托盘 exe 失败", err)
+	}
+	// 防御性剥离 zip exe 尾部残留的旧密钥，保证运行时密钥与本包 app.dat 匹配。
+	if err := stripKeyFromExe(trayExeOut); err != nil {
+		return nil, failErr("剥离托盘 exe 旧密钥失败", err)
+	}
+	logf("  [OK] %s extracted from tray zip (clean exe)", TrayExeName(cfg))
 
 	// ---- Step 3: 确保 standalone 产物存在，缺失则构建 ----
 	step(logf, 3, 8, "Checking standalone build at:")
@@ -551,17 +564,17 @@ func Package(cfg *WebConfig, opts PackageOptions, logf ProgressFunc) (*Result, e
 		logf("  [INFO] No public/ folder in project. Skipping.")
 	}
 
-	// ---- Step 6: 拷贝 node.exe ----
-	step(logf, 6, 8, "Copying node.exe runtime...")
-	if FileExists(filepath.Join(runtimeDir, "node.exe")) {
-		if err := copyFile(filepath.Join(runtimeDir, "node.exe"),
-			filepath.Join(dataDir, "node.exe")); err != nil {
-			return nil, failErr("拷贝 node.exe 失败", err)
-		}
-		logf("  [OK] data/node.exe")
-	} else {
-		logf("  [ERROR] runtime/node.exe not found!")
+	// ---- Step 6: 拷贝 node.exe（nodePath 优先，否则自动探测）----
+	step(logf, 6, 8, "Locating node.exe from local node environment...")
+	nodeBin, err := resolveNodeExe(cfg)
+	if err != nil {
+		return nil, failErr("定位 node.exe 失败", err)
 	}
+	logf("  [OK] node.exe: %s", nodeBin)
+	if err := copyFile(nodeBin, filepath.Join(dataDir, "node.exe")); err != nil {
+		return nil, failErr("拷贝 node.exe 失败", err)
+	}
+	logf("  [OK] data/node.exe")
 
 	// ---- Step 7: 拷贝服务引擎模板 + LICENSE + webapp.json ----
 	step(logf, 7, 8, fmt.Sprintf("Preparing service engine (%s)...", cfg.ServiceExeName))
@@ -656,4 +669,165 @@ func Package(cfg *WebConfig, opts PackageOptions, logf ProgressFunc) (*Result, e
 // step 打印 [n/N] 步骤提示。
 func step(logf ProgressFunc, n, total int, msg string) {
 	logf("\n[%d/%d] %s", n, total, msg)
+}
+
+// ============================================================
+// template：生成纯净托盘模板 cradle.lib（assets 目录）
+// ============================================================
+
+// 编译期资源/产物目录名（仓库根下）。
+const assetDirName = "assets"
+
+// BuildTemplate 生成纯净托盘模板 cradle.lib：
+//
+//	1. 用 assets 目录的 icon.ico + app.manifest 编译纯净托盘 exe（不 append 密钥）
+//	2. 组装扁平 zip：app.manifest + CradleApp.exe + icon.ico + LICENSE
+//	3. 用写死密钥加密整个 zip（EncryptTrayZip）
+//	4. 输出到 assets/cradle.lib
+//
+// 该模板作为免 Go 打包复用的"纯净托盘源"，不携带任何特定项目密钥。
+func BuildTemplate(cfg *WebConfig, opts PackageOptions, logf ProgressFunc) (*Result, error) {
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	logf("============================================")
+	logf("  ChamikoCradle - Build Clean Tray Template")
+	logf("============================================")
+
+	root, err := resolveRootDir(opts)
+	if err != nil {
+		return nil, err
+	}
+	srcDir := filepath.Join(root, "src", "core")
+	matDir := filepath.Join(root, assetDirName)
+	dist, err := resolveDistDir(opts)
+	if err != nil {
+		return nil, err
+	}
+
+	// 纯净模板使用通用 CradleApp 身份（webapp_template.json），
+	// 不依赖当前 webapp.json（可能是某个具体项目，如 TestQWQ）。
+	// 这样模板 exe 恒为 CradleApp.exe，作为可复用纯净源。
+	tplCfg, err := LoadConfig(filepath.Join(root, "webapp_template.json"))
+	if err != nil {
+		return nil, failErr("加载 webapp_template.json（模板身份）失败", err)
+	}
+	// 覆盖传入 cfg 的身份字段（编译名、图标名均以模板为准）。
+	cfg = &WebConfig{
+		AppName:        tplCfg.AppName,
+		ServiceID:      tplCfg.ServiceID,
+		ServiceExeName: tplCfg.ServiceExeName,
+		IconFile:       tplCfg.IconFile,
+		GoPath:         cfg.GoPath, // go 工具链仍用当前 webapp.json 配置
+	}
+	// 编译输出用独立临时目录，避免污染正式 dist/。
+	tmpDir := filepath.Join(dist, ".template_tmp")
+	_ = os.RemoveAll(tmpDir)
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		return nil, failErr("创建模板临时目录失败", err)
+	}
+	defer os.RemoveAll(tmpDir)
+	// rsrc 会在 src/core 生成 rsrc.syso 构建副作用，模板流程结束后清理。
+	defer os.Remove(filepath.Join(srcDir, "rsrc.syso"))
+
+	// assets 资源文件校验。
+	matIcon := filepath.Join(matDir, "icon.ico")
+	matManifest := filepath.Join(matDir, "app.manifest")
+	matLicense := filepath.Join(matDir, "LICENSE")
+	for _, p := range []string{matIcon, matManifest, matLicense} {
+		if !FileExists(p) {
+			return nil, fmt.Errorf("assets 目录缺少文件: %s", p)
+		}
+	}
+
+	// ---- Step 1: 编译纯净托盘 exe ----
+	step(logf, 1, 4, "Building clean tray exe (CradleApp.exe, no key)...")
+	goBin, err := resolveGo(cfg)
+	if err != nil {
+		return nil, err
+	}
+	tmpExe := filepath.Join(tmpDir, TrayExeName(cfg))
+	// 用 assets 的 icon.ico 与 app.manifest 覆盖默认资源。
+	if err := buildManagerExe(goBin, srcDir, matDir, tmpDir, TrayExeName(cfg), matIcon, matManifest, true, logf); err != nil {
+		return nil, failErr("编译纯净托盘 exe 失败", err)
+	}
+	// 防御性剥离（纯净 exe 本应无密钥，若有残留则清掉）。
+	if err := stripKeyFromExe(tmpExe); err != nil {
+		return nil, failErr("剥离纯净托盘 exe 旧密钥失败", err)
+	}
+	logf("  [OK] %s built (clean, no key)", TrayExeName(cfg))
+
+	// ---- Step 2: 组装扁平 zip ----
+	step(logf, 2, 4, "Assembling flat tray zip...")
+	zipPath := filepath.Join(tmpDir, "tray.zip")
+	if err := buildFlatTrayZip(zipPath, tmpExe, matManifest, matIcon, matLicense); err != nil {
+		return nil, failErr("组装托盘 zip 失败", err)
+	}
+	logf("  [OK] flat tray zip assembled")
+
+	// ---- Step 3: 加密整个 zip ----
+	step(logf, 3, 4, "Encrypting tray zip (CRADLE_DLL_ container)...")
+	zipData, err := os.ReadFile(zipPath)
+	if err != nil {
+		return nil, failErr("读取托盘 zip 失败", err)
+	}
+	enc, err := EncryptTrayZip(zipData)
+	if err != nil {
+		return nil, failErr("加密托盘 zip 失败", err)
+	}
+
+	// ---- Step 4: 输出 cradle.lib ----
+	step(logf, 4, 4, "Writing assets/cradle.lib ...")
+	outPath := filepath.Join(matDir, "cradle.lib")
+	if err := os.WriteFile(outPath, enc, 0o644); err != nil {
+		return nil, failErr("写出 cradle.lib 失败", err)
+	}
+
+	logf("\n============================================")
+	logf("  Clean Tray Template Ready!")
+	logf("============================================")
+	logf("  Output: %s", outPath)
+	logf("  Contents: %s + app.manifest + icon.ico + LICENSE", TrayExeName(cfg))
+	logf("  Encrypted: CRADLE_DLL_ container (fixed key)")
+	logf("  Used by: go run . dist (extractTrayExe decrypts it)")
+	logf("============================================")
+	return &Result{DistDir: matDir}, nil
+}
+
+// buildFlatTrayZip 把纯净托盘 exe、manifest、icon、LICENSE 组装成扁平 zip。
+// zip 内文件名：app.manifest / <exe>.exe / icon.ico / LICENSE（icon 统一命名 icon.ico）。
+func buildFlatTrayZip(zipPath, exePath, manifestPath, iconPath, licensePath string) error {
+	out, err := os.Create(zipPath)
+	if err != nil {
+		return fmt.Errorf("创建托盘 zip 失败: %v", err)
+	}
+	defer out.Close()
+	zw := zip.NewWriter(out)
+
+	addFile := func(name, src string) error {
+		data, err := os.ReadFile(src)
+		if err != nil {
+			return fmt.Errorf("读取 %s 失败: %v", src, err)
+		}
+		w, err := zw.Create(name)
+		if err != nil {
+			return fmt.Errorf("zip 写入 %s 失败: %v", name, err)
+		}
+		_, err = w.Write(data)
+		return err
+	}
+	entries := []struct {
+		name, src string
+	}{
+		{"app.manifest", manifestPath},
+		{filepath.Base(exePath), exePath},
+		{"icon.ico", iconPath},
+		{"LICENSE", licensePath},
+	}
+	for _, e := range entries {
+		if err := addFile(e.name, e.src); err != nil {
+			return err
+		}
+	}
+	return zw.Close()
 }

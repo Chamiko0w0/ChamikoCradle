@@ -62,7 +62,7 @@ type form struct {
 	trayTip        *walk.LineEdit
 	// 环境与输出
 	nodePath *walk.LineEdit
-	goPath   *walk.LineEdit
+	trayZip  *walk.LineEdit
 	iconFile *walk.LineEdit
 	distDir  *walk.LineEdit
 	// 日志配置
@@ -237,7 +237,7 @@ func envGroup(st *appState) Widget {
 		Layout:        VBox{Spacing: 5, MarginsZero: true},
 		Children: []Widget{
 			browseFileRow(st, lw, &f.nodePath, "Node 环境", "选择 Node.js 可执行文件", "*.exe"),
-			browseFolderRow(st, lw, &f.goPath, "Go 环境", "选择 Go 工具链目录"),
+			browseFileRow(st, lw, &f.trayZip, "托盘 zip", "选择托盘 zip（含托盘 exe）", "*.zip"),
 		},
 	}
 }
@@ -501,7 +501,7 @@ func (st *appState) loadIntoForm() error {
 	f.trayTitle.SetText(cfg.TrayTitle)
 	f.trayTip.SetText(cfg.TrayTooltip)
 	f.nodePath.SetText(cfg.NodePath)
-	f.goPath.SetText(cfg.GoPath)
+	f.trayZip.SetText(cfg.TrayZip)
 	f.iconFile.SetText(cfg.IconFile)
 	f.distDir.SetText(packager.ResolveRepoPaths(st.rootDir).DistDir)
 	for i, m := range f.logMode.Model().([]string) {
@@ -535,7 +535,7 @@ func (st *appState) collectFromForm() {
 	cfg.TrayTitle = strings.TrimSpace(f.trayTitle.Text())
 	cfg.TrayTooltip = strings.TrimSpace(f.trayTip.Text())
 	cfg.NodePath = strings.TrimSpace(f.nodePath.Text())
-	cfg.GoPath = strings.TrimSpace(f.goPath.Text())
+	cfg.TrayZip = strings.TrimSpace(f.trayZip.Text())
 	cfg.IconFile = strings.TrimSpace(f.iconFile.Text())
 	cfg.LogMode = "roll-by-size"
 	if f.logMode != nil {

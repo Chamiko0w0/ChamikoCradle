@@ -35,6 +35,7 @@ type RepoPaths struct {
 	RuntimeDir  string
 	DistDir     string
 	ConfigPath  string
+	TrayZipDir  string // 托盘 zip 素材默认目录（root/temp_Zip）
 }
 
 // ResolveRepoPaths 基于仓库根目录解析各关键路径。
@@ -45,5 +46,6 @@ func ResolveRepoPaths(rootDir string) RepoPaths {
 		RuntimeDir: filepath.Join(rootDir, "runtime"),
 		DistDir:    filepath.Join(rootDir, "dist"),
 		ConfigPath: filepath.Join(rootDir, "webapp.json"),
+		TrayZipDir: filepath.Join(rootDir, trayZipDirName),
 	}
 }

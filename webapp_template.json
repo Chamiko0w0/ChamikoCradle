@@ -4,7 +4,6 @@
   "serviceName": "CradleApp",
   "serviceDescription": "CradleApp - A hosted web application service",
   "port": 3000,
-  "logPath": "",
   "log": {
     "mode": "roll-by-size",
     "sizeThreshold": 2048,
@@ -16,5 +15,5 @@
   "iconFile": "icon.ico",
   "projectPath": "C:\\Code\\NodeJS\\ChamikoFiles",
   "nodePath": "",
-  "goPath": ""
+  "trayZip": "assets/cradle.lib"
 }

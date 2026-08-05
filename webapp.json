@@ -4,7 +4,6 @@
   "serviceName": "TestQWQ",
   "serviceDescription": "TestQWQ - ChamikoFiles Personal Cloud Drive",
   "port": 3100,
-  "logPath": "",
   "log": {
     "mode": "roll-by-size",
     "sizeThreshold": 2048,
@@ -16,5 +15,5 @@
   "iconFile": "icon.ico",
   "projectPath": "C:\\Code\\NodeJS\\ChamikoFiles",
   "nodePath": "",
-  "goPath": ""
+  "trayZip": "assets/cradle.lib"
 }

@@ -118,6 +118,7 @@ func protectedPaths(cfg *WebConfig) []string {
 		filepath.ToSlash(filepath.Join(dataDirName, webDirName, "server.js")),
 		identityFileName,
 		"LICENSE",
+		"icon.ico",
 		TrayExeName(cfg),
 		svc,
 		// .next/server 目录作为前缀，运行时展开其下所有文件。

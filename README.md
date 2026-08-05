@@ -251,7 +251,19 @@ go run . dist
 
 # 仅重新编译托盘管理程序到 dist/（不打包 web 应用，适合改托盘代码后的快速迭代）
 go run . manager
+
+# 生成纯净托盘模板 cradle.lib（作者侧）：用 assets 目录的 icon.ico + app.manifest
+# 编译干净托盘 exe（不带任何项目密钥）→ 组装扁平 zip → 加密成 CRADLE_DLL_ 容器，
+# 输出到 assets/cradle.lib，供免 Go 打包（go run . dist）直接复用。
+go run . template
 ```
+
+> **`assets/cradle.lib` 是自定义加密容器，不是标准 zip**：用写死密钥对整个扁平 zip 做
+> AES-256-GCM 加密（格式 = `CRADLE_DLL_` + nonce + 密文），Windows 资源管理器 / 7-Zip
+> 无法直接打开，**仅供 Cradle 打包流程内部使用**。`go run . dist` 的 `extractTrayExe`
+> 会自动探测 `CRADLE_DLL_` magic 解密后解压（也兼容未加密的旧托盘 zip）。如需查看
+> 内容，可先把 webapp.json 的 `trayZip` 指到 `assets/cradle.lib` 跑一次 `go run . dist`
+> 从解出的 exe 查看，或用本仓库的解密逻辑还原为 zip 后再用标准工具打开。
 
 - `goPath` / `nodePath` 若在 `webapp.json` 中配置则优先使用，否则回退到系统 PATH。
 - 需要本机装有 Go 工具链。
@@ -266,7 +278,7 @@ ChamikoCradle/
 ├─ src/core/          # 管理程序源码（Go，常驻后台 + 服务管理，纯 Win32 + systray）
 ├─ src/packager/      # 图形化打包器源码（Go，lxn/walk 原生 GUI）—— 推荐入口；Release 提供编译好的图形化版 Packager.exe
 ├─ internal/packager/ # 共享打包核心库（Go，仅标准库）：GUI 与命令行共用
-├─ tools/package/     # 命令行打包程序（Go，仅标准库）：dist / manager 两个子命令（备选）
+├─ tools/package/     # 命令行打包程序（Go，仅标准库）：dist / manager / template 三个子命令（备选）
 ├─ runtime/           # 公共运行时模板：node.exe + 服务引擎模板
 ├─ dist/              # 最终分发包（构建命令生成；内含只读身份文件 app.dat）
 └─ webapp.json        # 构建期配置：描述被托管 web 应用（不进 dist，GUI 可编辑）

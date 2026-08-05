@@ -1,16 +1,13 @@
 package main
 
 import (
-	_ "embed"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 	"unsafe"
 )
-
-//go:embed icon.ico
-var embeddedIcon []byte
 
 // showErrorDialog shows a Win32 message box with an error, so GUI-mode
 // failures are visible instead of silently exiting (stdout/stderr are hidden).
@@ -42,7 +39,13 @@ func openConfigFile() error {
 	return cmd.Start()
 }
 
-// loadIcon returns the embedded icon.ico bytes
+// loadIcon 返回托盘图标字节。
+// 优先读 exe 旁边的外部 icon.ico（换图标只需替换该文件，无需重编译托盘 exe）；
+// 找不到则返回 nil（systray 会显示系统默认图标）。
 func loadIcon() []byte {
-	return embeddedIcon
+	ext := filepath.Join(getBaseDir(), "icon.ico")
+	if data, err := os.ReadFile(ext); err == nil {
+		return data
+	}
+	return nil
 }
