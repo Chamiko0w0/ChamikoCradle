@@ -1,0 +1,32 @@
+# ===== 构建产物 / 分发包 =====
+# dist/ 是脚本生成的最终分发包
+/dist/
+
+# logs/ 是运行时日志
+/logs/
+
+# ===== 公共运行时（大二进制）=====
+# runtime/node.exe (~88MB)、runtime/WinSW.exe 等，由脚本拉取/管理，不进版本库
+/runtime/
+
+# ===== Go 编译产物 =====
+# src/core/ 下的编译产物
+*.exe
+*.syso
+
+# Go 构建缓存/临时文件
+*.test
+*.out
+# 调试/构建日志（可能被进程占用）
+build-debug.log
+
+# ===== 系统/编辑器 =====
+Thumbs.db
+Desktop.ini
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# ===== IDE 工作区/记忆（本地，不进版本库）=====
+.codebuddy/

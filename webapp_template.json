@@ -1,0 +1,20 @@
+{
+  "appName": "CradleApp",
+  "serviceId": "CradleAppService",
+  "serviceName": "CradleApp",
+  "serviceDescription": "CradleApp - A hosted web application service",
+  "port": 3000,
+  "logPath": "",
+  "log": {
+    "mode": "roll-by-size",
+    "sizeThreshold": 2048,
+    "keepFiles": 5
+  },
+  "serviceExeName": "CradleAppService.exe",
+  "trayTitle": "CradleApp",
+  "trayTooltip": "CradleApp - Hosted Web Application",
+  "iconFile": "icon.ico",
+  "projectPath": "C:\\Code\\NodeJS\\ChamikoFiles",
+  "nodePath": "",
+  "goPath": ""
+}

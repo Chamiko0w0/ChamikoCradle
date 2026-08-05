@@ -1,0 +1,20 @@
+{
+  "appName": "TestQWQ",
+  "serviceId": "TestQWQApp",
+  "serviceName": "TestQWQ",
+  "serviceDescription": "TestQWQ - ChamikoFiles Personal Cloud Drive",
+  "port": 3100,
+  "logPath": "",
+  "log": {
+    "mode": "roll-by-size",
+    "sizeThreshold": 2048,
+    "keepFiles": 5
+  },
+  "serviceExeName": "TestQWQApp.exe",
+  "trayTitle": "TestQWQ",
+  "trayTooltip": "TestQWQ - ChamikoFiles Personal Cloud Drive",
+  "iconFile": "icon.ico",
+  "projectPath": "C:\\Code\\NodeJS\\ChamikoFiles",
+  "nodePath": "",
+  "goPath": ""
+}
