@@ -32,7 +32,8 @@ type WebConfig struct {
 	ProjectPath       string `json:"projectPath"`
 	NodePath          string `json:"nodePath"`
 	GoPath            string `json:"goPath,omitempty"` // 仅 CLI manager（作者侧编译托盘 exe）用，dist 主流程免 Go 已不再需要
-	TrayZip           string `json:"trayZip,omitempty"` // 免 Go 复用的托盘 zip 路径（不写入 app.dat）
+	TrayZip           string `json:"trayZip,omitempty"` // 免 Go 复用的托盘 zip 路径（不写入 app.dat，作容器缺失时回退）
+	CradleLib         string `json:"cradleLib,omitempty"` // 复合容器路径（缺省 assets/cradle.lib；分不带 node 版可指 cradle-nonode.lib）
 
 	// 打包期兜底后的日志字段（不写入 JSON）。
 	LogMode       string `json:"-"`
@@ -453,22 +454,52 @@ func Package(cfg *WebConfig, opts PackageOptions, logf ProgressFunc) (*Result, e
 	}
 	logf("  [OK] dist/ directory created.")
 
-	// ---- Step 2: 从托盘 zip 解压干净托盘 exe（免 Go 编译）----
-	step(logf, 2, 8, "Extracting tray exe from tray zip...")
-	trayZip, err := resolveTrayZip(cfg, root)
+	// ---- Step 2: 从复合容器 cradle.lib 解出托盘 exe / 服务引擎 / node.exe ----
+	step(logf, 2, 8, "Extracting components from composite cradle.lib...")
+	// 统一解包到独立临时目录，组件随后按步拷到 dist 对应位置。
+	libWorkDir := filepath.Join(dist, ".lib_tmp")
+	_ = os.RemoveAll(libWorkDir)
+	if err := os.MkdirAll(libWorkDir, 0o755); err != nil {
+		return nil, failErr("创建容器解包临时目录失败", err)
+	}
+	defer os.RemoveAll(libWorkDir)
+	libPath := cfg.CradleLib
+	if libPath != "" && !filepath.IsAbs(libPath) {
+		libPath = filepath.Join(root, libPath)
+	}
+	if libPath == "" {
+		libPath = filepath.Join(root, assetDirName, "cradle.lib")
+	}
+	logf("  [OK] 复合容器: %s", libPath)
+	comps, err := ExtractCradleLib(root, libPath, libWorkDir)
 	if err != nil {
-		return nil, err
+		return nil, failErr("从复合容器 cradle.lib 解组件失败", err)
 	}
-	logf("  [OK] Tray zip: %s", trayZip)
+
+	// ---- Step 2a: 托盘 exe ----
 	trayExeOut := filepath.Join(dist, TrayExeName(cfg))
-	if err := extractTrayExe(trayZip, trayExeOut); err != nil {
-		return nil, failErr("从托盘 zip 解压托盘 exe 失败", err)
+	if comps != nil && comps.TrayExe != "" {
+		if err := copyFile(comps.TrayExe, trayExeOut); err != nil {
+			return nil, failErr("拷贝托盘 exe 失败", err)
+		}
+		logf("  [OK] %s extracted from cradle.lib (clean exe)", TrayExeName(cfg))
+	} else {
+		// 回退：从托盘 zip 解压干净托盘 exe（免 Go 编译）。
+		logf("  [INFO] 未从 cradle.lib 获得托盘 exe，回退到托盘 zip...")
+		trayZip, err := resolveTrayZip(cfg, root)
+		if err != nil {
+			return nil, err
+		}
+		logf("  [OK] Tray zip: %s", trayZip)
+		if err := extractTrayExe(trayZip, trayExeOut); err != nil {
+			return nil, failErr("从托盘 zip 解压托盘 exe 失败", err)
+		}
+		logf("  [OK] %s extracted from tray zip (clean exe)", TrayExeName(cfg))
 	}
-	// 防御性剥离 zip exe 尾部残留的旧密钥，保证运行时密钥与本包 app.dat 匹配。
+	// 防御性剥离 exe 尾部残留的旧密钥，保证运行时密钥与本包 app.dat 匹配。
 	if err := stripKeyFromExe(trayExeOut); err != nil {
 		return nil, failErr("剥离托盘 exe 旧密钥失败", err)
 	}
-	logf("  [OK] %s extracted from tray zip (clean exe)", TrayExeName(cfg))
 
 	// ---- Step 3: 确保 standalone 产物存在，缺失则构建 ----
 	step(logf, 3, 8, "Checking standalone build at:")
@@ -564,32 +595,57 @@ func Package(cfg *WebConfig, opts PackageOptions, logf ProgressFunc) (*Result, e
 		logf("  [INFO] No public/ folder in project. Skipping.")
 	}
 
-	// ---- Step 6: 拷贝 node.exe（nodePath 优先，否则自动探测）----
-	step(logf, 6, 8, "Locating node.exe from local node environment...")
-	nodeBin, err := resolveNodeExe(cfg)
-	if err != nil {
-		return nil, failErr("定位 node.exe 失败", err)
-	}
-	logf("  [OK] node.exe: %s", nodeBin)
-	if err := copyFile(nodeBin, filepath.Join(dataDir, "node.exe")); err != nil {
-		return nil, failErr("拷贝 node.exe 失败", err)
-	}
-	logf("  [OK] data/node.exe")
-
-	// ---- Step 7: 拷贝服务引擎模板 + LICENSE + webapp.json ----
-	step(logf, 7, 8, fmt.Sprintf("Preparing service engine (%s)...", cfg.ServiceExeName))
-	if FileExists(filepath.Join(runtimeDir, "x64.exe")) {
-		if err := copyFile(filepath.Join(runtimeDir, "x64.exe"),
-			filepath.Join(dataDir, cfg.ServiceExeName)); err != nil {
-			return nil, failErr("拷贝服务引擎模板失败", err)
+	// ---- Step 6: 拷贝 node.exe（优先容器 node 段，否则本地环境/系统 node）----
+	step(logf, 6, 8, "Preparing node.exe (container node segment, else local env)...")
+	nodeCopied := false
+	if comps != nil && comps.NodeExe != "" {
+		if err := copyFile(comps.NodeExe, filepath.Join(dataDir, "node.exe")); err != nil {
+			return nil, failErr("拷贝容器内 node.exe 失败", err)
 		}
-		logf("  [OK] data/%s ready", cfg.ServiceExeName)
-	} else {
-		logf("  [ERROR] runtime/x64.exe template not found!")
+		logf("  [OK] data/node.exe (from cradle.lib node segment)")
+		nodeCopied = true
 	}
-	if FileExists(filepath.Join(root, "LICENSE")) {
-		if err := copyFile(filepath.Join(root, "LICENSE"),
-			filepath.Join(dist, "LICENSE")); err != nil {
+	if !nodeCopied {
+		logf("  [INFO] 容器未含 node 段，回退到本地 node 环境...")
+		nodeBin, err := resolveNodeExe(cfg)
+		if err != nil {
+			return nil, failErr("定位 node.exe 失败", err)
+		}
+		logf("  [OK] node.exe: %s", nodeBin)
+		if err := copyFile(nodeBin, filepath.Join(dataDir, "node.exe")); err != nil {
+			return nil, failErr("拷贝 node.exe 失败", err)
+		}
+		logf("  [OK] data/node.exe")
+	}
+
+	// ---- Step 7: 拷贝服务引擎模板 + LICENSE ----
+	step(logf, 7, 8, fmt.Sprintf("Preparing service engine (%s)...", cfg.ServiceExeName))
+	svcCopied := false
+	if comps != nil && comps.ServiceExe != "" {
+		if err := copyFile(comps.ServiceExe, filepath.Join(dataDir, cfg.ServiceExeName)); err != nil {
+			return nil, failErr("拷贝容器内服务引擎失败", err)
+		}
+		logf("  [OK] data/%s (from cradle.lib)", cfg.ServiceExeName)
+		svcCopied = true
+	}
+	if !svcCopied {
+		if FileExists(filepath.Join(runtimeDir, "x64.exe")) {
+			if err := copyFile(filepath.Join(runtimeDir, "x64.exe"),
+				filepath.Join(dataDir, cfg.ServiceExeName)); err != nil {
+				return nil, failErr("拷贝服务引擎模板失败", err)
+			}
+			logf("  [OK] data/%s ready", cfg.ServiceExeName)
+		} else {
+			logf("  [ERROR] runtime/x64.exe template not found!")
+		}
+	}
+	// LICENSE：优先用容器 cradle 段内的，否则回退仓库根 LICENSE。
+	licSrc := filepath.Join(root, "LICENSE")
+	if comps != nil && comps.License != "" {
+		licSrc = comps.License
+	}
+	if FileExists(licSrc) {
+		if err := copyFile(licSrc, filepath.Join(dist, "LICENSE")); err != nil {
 			return nil, failErr("拷贝 LICENSE 失败", err)
 		}
 		logf("  [OK] LICENSE (MIT license + third-party notices)")
