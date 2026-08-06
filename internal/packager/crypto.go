@@ -118,7 +118,9 @@ func protectedPaths(cfg *WebConfig) []string {
 		filepath.ToSlash(filepath.Join(dataDirName, webDirName, "server.js")),
 		identityFileName,
 		"LICENSE",
-		"icon.ico",
+		// 图标藏在与清单同目录的伪装依赖中（data/modules/@chamiko/runtime/icon.ico），
+		// 单独按文件纳入校验（与 modules 目录不整体校验不冲突）。
+		filepath.ToSlash(filepath.Join(dataDirName, "modules", fakeDepName, "icon.ico")),
 		TrayExeName(cfg),
 		svc,
 		// .next/server 目录作为前缀，运行时展开其下所有文件。

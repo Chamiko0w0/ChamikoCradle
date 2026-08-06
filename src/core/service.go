@@ -477,6 +477,17 @@ func doStartService(update func(int, string)) error {
 	baseDir := getBaseDir()
 	appExePath := currentConfig.ServiceExePath(baseDir)
 
+	// 每次启动服务前，用当前生效配置（已 merge ProgramData 的 config.json）重新生成
+	// service.xml。因为端口/日志是通过 xml 里的 <env PORT>/<log> 传给 node 服务的，
+	// 而 xml 只在安装/修复时生成。若接收方改了 config.json 的 port/log，这里会刷新
+	// xml，使新配置在本次启动即生效（启动动作本就提权，能写 ProgramData 的 service 目录）。
+	if err := os.MkdirAll(filepath.Dir(getServiceXmlPath()), 0755); err != nil {
+		return fmt.Errorf("创建服务配置目录失败 %s: %v", filepath.Dir(getServiceXmlPath()), err)
+	}
+	if err := writeWinswXML(currentConfig, getServiceXmlPath(), baseDir); err != nil {
+		return fmt.Errorf("刷新服务配置失败: %v", err)
+	}
+
 	// One continuous decelerating curve from 0 all the way to 28 ("near done"
 	// feel), NOT two joined segments (0→20 then a fresh asymptotic 20→28) —
 	// joining curves re-starts the deceleration and makes the bar linger on 27.

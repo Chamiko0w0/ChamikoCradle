@@ -185,20 +185,20 @@ func mergeRuntimeConfig(cfg *Config, rc RuntimeConfig) {
 	}
 }
 
-// appFilePlain 对应新格式 app.dat 的明文部分（port/log/key）。
-// 身份与出厂默认值加密在 key 中，port/log 明文以便用户直接改端口/日志。
+// appFilePlain 对应 app.dat 的明文部分（仅 key）。
+// 身份与出厂默认值（含 port/log/logPath）全部加密在 key 中，明文不暴露任何可配置项，
+// 避免接收方误改明文。可配置项统一通过 ProgramData 的 config.json 修改。
 type appFilePlain struct {
-	Port int        `json:"port"`
-	Log  *LogConfig `json:"log"`
-	Key  string     `json:"key"`
+	Key string `json:"key"`
 }
 
 // loadConfig reads the minimal identity file app.dat (next to the tray exe),
 // overlays the authoritative receiver config.json from ProgramData, and falls back
 // the log directory to ProgramData\logs when no explicit logPath is set.
 //
-// 新格式（强制）：app.dat 明文只含 port/log/key；身份与出厂默认值用 AES-GCM 加密进
-// key，密钥从入口 exe 尾部读取。缺少 key 字段或解密失败即报错拒启（老包/被篡改）。
+// 新格式（强制）：app.dat 明文只含 key；身份与全部出厂默认值（含 port/log/logPath）
+// 用 AES-GCM 加密进 key，密钥从入口 exe 尾部读取。缺少 key 字段或解密失败即报错拒启
+// （老包/被篡改）。
 func loadConfig() (*Config, error) {
 	baseDir := getBaseDir()
 	identityPath := filepath.Join(baseDir, "app.dat")
@@ -234,7 +234,9 @@ func loadConfig() (*Config, error) {
 		return nil, fmt.Errorf("身份配置文件 %s 缺少 appName", identityPath)
 	}
 
-	// Assemble the effective Config from decrypted identity + plaintext port/log + factory defaults.
+	// Assemble the effective Config from decrypted identity + factory defaults.
+	// port/log/logPath 均来自加密的 defaults（app.dat 明文不再暴露它们），
+	// 之后由 ProgramData 的 config.json 覆盖。
 	cfg := &Config{
 		AppName:            id.AppName,
 		ServiceID:          id.ServiceID,
@@ -242,9 +244,9 @@ func loadConfig() (*Config, error) {
 		IconFile:           id.IconFile,
 		ServiceName:        id.Defaults.ServiceName,
 		ServiceDescription: id.Defaults.ServiceDescription,
-		Port:               plain.Port,
+		Port:               id.Defaults.Port,
 		LogPath:            id.Defaults.LogPath,
-		Log:                plain.Log,
+		Log:                id.Defaults.Log,
 		TrayTitle:          id.Defaults.TrayTitle,
 		TrayTooltip:        id.Defaults.TrayTooltip,
 	}

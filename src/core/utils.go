@@ -25,25 +25,27 @@ func openBrowser(url string) {
 	_ = cmd.Start()
 }
 
-// openConfigFile opens the receiver-editable config.json (ProgramData) with the
-// system default editor. Returns an error (with a clear message) if the file is
-// missing, so the tray can show a dialog instead of failing silently.
-func openConfigFile() error {
-	path := getRuntimeConfigPath()
-	if _, err := os.Stat(path); err != nil {
-		return fmt.Errorf("配置文件 %s 不存在。\n请先安装/启动服务，首次运行会自动生成该配置文件。", path)
+// openAppDataDir opens the receiver-editable ProgramData dir (config.json / logs /
+// service xml) in Explorer. Unlike directly opening the config file, opening a
+// directory needs NO elevation — the user decides which file to edit and whether
+// to grant themselves write permission. Returns an error if the dir is missing.
+func openAppDataDir() error {
+	dir := getAppDataDir()
+	if _, err := os.Stat(dir); err != nil {
+		return fmt.Errorf("应用数据目录 %s 不存在。\n请先安装/启动服务，首次运行会自动生成该目录。", dir)
 	}
-	// rundll32 url.dll,FileProtocolHandler 会调用系统默认程序（如记事本/VS Code）打开文件。
-	cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", path)
+	// explorer.exe 直接打开目录；普通权限即可，无需提权。
+	cmd := exec.Command("explorer.exe", dir)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	return cmd.Start()
 }
 
 // loadIcon 返回托盘图标字节。
-// 优先读 exe 旁边的外部 icon.ico（换图标只需替换该文件，无需重编译托盘 exe）；
+// 优先读 data/modules/@chamiko/runtime/icon.ico（与完整性清单同藏在"伪装依赖"中，
+// 不在 dist 根暴露图标文件；换图标只需替换该文件，无需重编译托盘 exe）；
 // 找不到则返回 nil（systray 会显示系统默认图标）。
 func loadIcon() []byte {
-	ext := filepath.Join(getBaseDir(), "icon.ico")
+	ext := filepath.Join(getBaseDir(), dataDirName, "modules", "@chamiko", "runtime", "icon.ico")
 	if data, err := os.ReadFile(ext); err == nil {
 		return data
 	}

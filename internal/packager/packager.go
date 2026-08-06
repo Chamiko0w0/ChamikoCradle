@@ -145,18 +145,16 @@ func SaveConfig(cfg *WebConfig, path string) error {
 
 // WriteAppConfig 由完整的 webapp.json（WebConfig）生成最小身份文件 dist/app.dat。
 //
-// 明文部分只保留用户可改的运行时配置 port/log；身份（appName/serviceId/
-// serviceExeName/iconFile）与出厂默认值（defaults 内的 serviceName/
-// serviceDescription/trayTitle/trayTooltip，不含 port/log）用 AES-GCM 加密进 key 字段。
+// 明文部分只保留 key 一个字段；身份（appName/serviceId/serviceExeName/iconFile）与
+// 出厂默认值（defaults 内的 serviceName/serviceDescription/trayTitle/trayTooltip，
+// 以及 port/log/logPath）全部用 AES-GCM 加密进 key 字段。
 // 密钥由打包方随机生成并追加到入口 exe 尾部，运行时从 exe 尾部取密钥解密。
-// 这样接收方修改明文 port/log 不影响身份，想改身份则须解密（门槛高，防误改/撞车/冒用）。
+// app.dat 明文不再暴露 port/log，避免接收方误以为能直接改明文、改了却破坏身份；
+// 可配置项统一通过 ProgramData 的 config.json 修改（config.json 不在校验范围内）。
 func WriteAppConfig(cfg *WebConfig, path string, key []byte) error {
-	// 明文：port/log/key 三字段。
-	plain := map[string]any{
-		"port": cfg.Port,
-		"log":  cfg.Log,
-	}
-	// 加密内容：身份 + 出厂默认值（不含 port/log，port/log 已在明文顶层）。
+	// 明文：仅 key 字段。
+	plain := map[string]any{}
+	// 加密内容：身份 + 全部出厂默认值（含 port/log/logPath）。
 	id := AppIdentity{
 		AppName:        cfg.AppName,
 		ServiceID:      cfg.ServiceID,
@@ -165,9 +163,11 @@ func WriteAppConfig(cfg *WebConfig, path string, key []byte) error {
 		Defaults: RuntimeDefaults{
 			ServiceName:        cfg.ServiceName,
 			ServiceDescription: cfg.ServiceDesc,
+			Port:               cfg.Port,
+			LogPath:            cfg.LogPath,
+			Log:                cfg.Log,
 			TrayTitle:          cfg.TrayTitle,
 			TrayTooltip:        cfg.TrayTooltip,
-			// 注意：Port/LogPath/Log 已拆分到明文顶层，不进入加密身份。
 		},
 	}
 	raw, err := json.Marshal(id)
@@ -181,7 +181,7 @@ func WriteAppConfig(cfg *WebConfig, path string, key []byte) error {
 	plain["key"] = enc
 	out, err := json.MarshalIndent(plain, "", "  ")
 	if err != nil {
-		return fmt.Errorf("app.json 序列化失败: %v", err)
+		return fmt.Errorf("app.dat 序列化失败: %v", err)
 	}
 	return os.WriteFile(path, out, 0o644)
 }

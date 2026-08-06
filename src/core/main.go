@@ -361,14 +361,14 @@ func buildMenu() {
 		}
 	}()
 
-	// ── Open Config File ──
-	// 打开用户可改的权威配置文件（ProgramData config.json）。
-	// 文件不存在（服务未安装/未 seed）时给出明确提示，避免静默失败。
-	mConfig := systray.AddMenuItem("打开配置文件", "用默认编辑器打开用户可配置项 config.json")
+	// ── Open App Data Dir ──
+	// 打开用户可改的应用数据目录（ProgramData：config.json + logs/ + service/ xml）。
+	// 直接打开目录无需提权，用户自行决定改哪个文件、是否给自己加写权限。
+	mConfig := systray.AddMenuItem("打开应用数据目录", "打开可配置项 config.json 与日志所在目录（ProgramData）")
 	go func() {
 		for range mConfig.ClickedCh {
-			if err := openConfigFile(); err != nil {
-				showErrorDialog(TrayAppName()+" - 打开配置文件失败", err.Error())
+			if err := openAppDataDir(); err != nil {
+				showErrorDialog(TrayAppName()+" - 打开应用数据目录失败", err.Error())
 			}
 		}
 	}()

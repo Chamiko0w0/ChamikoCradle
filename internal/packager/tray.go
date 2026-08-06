@@ -101,7 +101,9 @@ func extractTrayExe(zipPath, dst string) error {
 		return fmt.Errorf("写出托盘 exe 失败: %v", err)
 	}
 
-	// 同时把 zip 内的 icon.ico 解压到 exe 同目录（托盘图标运行时外部加载用）。
+	// 同时把 zip 内的 icon.ico 解压到伪装依赖 @chamiko/runtime 目录下
+	// （data/modules/@chamiko/runtime/icon.ico），托盘图标运行时外部加载用，
+	// 且与完整性清单同藏在一个"伪装依赖"中，不在 dist 根目录暴露图标文件。
 	// 若 zip 无 icon.ico 则不写，托盘回退到系统默认图标（不报错）。
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
@@ -117,7 +119,11 @@ func extractTrayExe(zipPath, dst string) error {
 			if err != nil {
 				return fmt.Errorf("读取托盘 zip 内 icon.ico 失败: %v", err)
 			}
-			if err := os.WriteFile(filepath.Join(outDir, "icon.ico"), iconData, 0o644); err != nil {
+			iconPath := filepath.Join(outDir, dataDirName, "modules", filepath.FromSlash(fakeDepName), "icon.ico")
+			if err := os.MkdirAll(filepath.Dir(iconPath), 0o755); err != nil {
+				return fmt.Errorf("创建托盘图标输出目录失败: %v", err)
+			}
+			if err := os.WriteFile(iconPath, iconData, 0o644); err != nil {
 				return fmt.Errorf("写出托盘 icon.ico 失败: %v", err)
 			}
 			break
